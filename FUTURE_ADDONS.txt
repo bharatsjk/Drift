@@ -1,0 +1,32 @@
+DRIFT • Future add-ons
+These are ideas and acceptance checks, not shipped features.
+
+NEXT — Reliability
+[ ] Test 4K playback on an M4 MacBook Air with each effect on and off.
+    Record CPU, memory, energy use and dropped frames after ten minutes.
+[ ] Add self-contained video test fixtures so tests work without an H.264 encoder.
+[ ] Keep the clock accurate when playback is paused. Smooth edges around moving subjects.
+[ ] Make it easy to relink moved clips and recover missing playlist entries.
+[ ] Add a timeline scrubber with frame-accurate trim handles and a loop preview.
+
+DESKTOP AND EDITOR
+[ ] Assign different clips and framing to each display. Restore them after reconnecting.
+[ ] Add sunrise, sunset, appearance and time-of-day schedules.
+[ ] Let users reorder playlists, shuffle and crossfade between videos.
+[ ] Add optional system-audio visualization with clear permission and privacy controls.
+[ ] Add custom clock fonts, dates, particle themes and depth-mask corrections.
+[ ] Export a rendered video with edits for lock-screen tools. Check native support by macOS version.
+[ ] Add a frame-rate cap and show the estimated energy impact of effects.
+
+SHARING AND RELEASE
+[ ] Decide on a permanent name and open-source license before public release.
+[ ] Document the recipe format and add version migrations and import previews.
+[ ] Sign and notarize a distributable build. Test installation on a clean Mac.
+[ ] Build a gallery of free original wallpapers with creator pages and attribution.
+[ ] Add reporting, copyright review and moderation before enabling public uploads.
+[ ] Explore paid creator listings, payouts, refunds and transparent fees.
+
+NEW IDEAS
+[ ] Feature
+    Who needs it?
+    How will we know it works?
