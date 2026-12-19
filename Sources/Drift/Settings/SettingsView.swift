@@ -5,11 +5,17 @@ struct SettingsView: View {
     @Bindable var model: SettingsModel
     @AppStorage("ambient") var ambient = true
     @State private var library = false
+    @State private var replaying = false
+    @AppStorage("finishedWelcome") var finished = false
     var gold: Color { ambient && model.hasDraft ? model.accent : defaultTint }
     @State private var isDropTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
+            if let update = model.updates.release {
+                Link("Drift \(update.tag_name) is available  ↗", destination: update.destination)
+                    .font(.callout.weight(.medium)).padding(.top, 10)
+            }
             if let banner = model.banner {
                 BannerView(banner: banner, onChoose: model.chooseVideo, onDismiss: model.dismissBanner)
                     .padding(.horizontal, 20)
@@ -18,10 +24,17 @@ struct SettingsView: View {
             }
 
             Group {
-                if model.hasDraft {
+                if model.hasDraft && !replaying {
+                    if !finished && !model.isLive {
+                        HStack {
+                            Text("03   /   Ready to go live?").font(.headline)
+                            Spacer()
+                            Text("Choose Apply wallpaper below.").foregroundStyle(.secondary)
+                        }.padding(.horizontal, 25).padding(.top, 12)
+                    }
                     EditorView(model: model, isDropTargeted: isDropTargeted)
                 } else {
-                    DropZoneView(isTargeted: isDropTargeted,
+                    DropZoneView(model: model, welcome: replaying || !finished, isTargeted: isDropTargeted,
                                  isValidating: model.isValidating,
                                  choose: model.chooseVideo)
                         .padding(20)
@@ -29,7 +42,27 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            FooterView(library:$library, model:model)
+            if replaying {
+                HStack {
+                    Text("Choosing a video replaces your draft. Apply to change the desktop.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Back to Studio") { replaying = false }
+                        .keyboardShortcut(.cancelAction)
+                        .buttonStyle(StudioButton())
+                }.padding(.horizontal, 20).padding(.vertical, 12)
+            } else {
+                FooterView(library:$library, model:model)
+            }
+        }
+        .onChange(of: model.isLive, initial: true) { if model.isLive { finished = true } }
+        .sheet(isPresented: $model.about) {
+            AboutDrift(updates: model.updates) { replaying = true }
+        }
+        .onChange(of: model.isValidating) {
+            if replaying && !model.isValidating && model.banner == nil && model.hasDraft {
+                replaying = false
+            }
         }
         .sheet(isPresented:$library) {
             CollectionView(model:model)
@@ -55,16 +88,24 @@ struct SettingsView: View {
 
 private struct DropZoneView: View {
     @Environment(\.artTint) private var gold
+    let model: SettingsModel
+    let welcome: Bool
     let isTargeted: Bool
     let isValidating: Bool
     let choose: () -> Void
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 16) {
             Image(systemName: isTargeted ? "arrow.down.circle" : "water.waves")
                 .font(.system(size: 44, weight: .ultraLight))
                 .foregroundStyle(gold)
-            Text("Drift").font(.system(size: 76, weight: .medium, design: .serif)).italic()
+            Text(welcome ? "Welcome to Drift" : "Drift").font(.system(size: 52, weight: .medium, design: .serif)).italic()
+            if welcome {
+                Text("01    /    CHOOSE A PERFORMANCE MODE").tracking(1.5).font(.caption2)
+                ModePicker(model: model).frame(width: 305)
+                Text("Eco saves power. Balanced adapts. Performance favors detail.").foregroundStyle(.secondary)
+                Text("02    /    ADD A VIDEO").tracking(1.5).font(.caption2).padding(.top, 6)
+            }
             Text(isTargeted ? "Release to preview" : "Drop an MP4 or MOV here to preview it on your desktop.")
                 .foregroundStyle(.secondary)
 
@@ -82,7 +123,7 @@ private struct DropZoneView: View {
                 .controlSize(.large)
             }
         }
-        .padding(40)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -91,7 +132,7 @@ private struct DropZoneView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(isTargeted ? gold : Color.white.opacity(0.12),
-                              style: StrokeStyle(lineWidth: isTargeted ? 2.5 : 1.5, dash: [9, 7]))
+                              lineWidth: isTargeted ? 2 : 1)
         }
         .animation(.snappy(duration: 0.2), value: isTargeted)
         .accessibilityElement(children: .contain)
@@ -113,8 +154,12 @@ private struct EditorView: View {
                     Image(systemName: "water.waves").font(.title2).foregroundStyle(gold)
                     Text("Drift").font(.system(size: 30, weight: .medium, design: .serif)).italic()
                     Spacer()
-                    Image(systemName: "display")
-                    Text("PREVIEW").tracking(1.8).font(.system(size: 10, weight: .medium))
+                    if let url = model.session.draftMedia {
+                        Button { model.heart(url) } label: {
+                            Image(systemName: model.clips.contains { $0.url == url && $0.favorite == true } ? "heart.fill" : "heart")
+                                .foregroundStyle(gold).padding(9).background(.white.opacity(0.06), in: Circle())
+                        }.buttonStyle(.plain).keyboardShortcut("f").help("Favorite  ⌘F")
+                    }
                 }
                 .foregroundStyle(.white.opacity(0.85))
                 PreviewCard(model: model, isDropTargeted: isDropTargeted)
@@ -123,8 +168,8 @@ private struct EditorView: View {
             }
             .padding(.horizontal, 26).padding(.vertical, 18)
             InspectorView(model: model)
-                .frame(width: 260)
-                .background(.black.opacity(0.22))
+                .frame(width: 282)
+                .background(.black.opacity(0.32))
                 .overlay(alignment: .leading) { Divider() }
         }
     }
@@ -214,14 +259,21 @@ private struct InspectorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Editor",selection:$tab) {
-                ForEach(StudioTab.allCases,id: \.self) { page in
-                    Image(systemName:page.icon).tag(page).help(page.rawValue).accessibilityLabel(page.rawValue)
+            HStack(spacing: 4) {
+                ForEach(StudioTab.allCases, id: \.self) { page in
+                    Button { tab = page } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: page.icon).font(.system(size: 15))
+                            Text(page.rawValue).font(.system(size: 10, weight: .medium))
+                        }.frame(maxWidth: .infinity).padding(.vertical, 9)
+                         .foregroundStyle(tab == page ? model.accent : .secondary)
+                         .background(tab == page ? model.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                         .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(tab == page ? .isSelected : [])
                 }
-            }.labelsHidden().pickerStyle(.segmented).padding([.horizontal,.top],16)
+            }.padding(.horizontal, 12).padding(.top, 12)
             ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(tab.rawValue).font(.system(size: 23, weight: .medium, design: .serif))
                 Divider()
                 if tab == .frame {
                 SliderRow(title: "Speed", icon: "speedometer", value: $model.speed,
@@ -312,22 +364,26 @@ private struct FooterView: View {
     let model: SettingsModel
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 7) {
             Button { library = true } label: { Label("Library",systemImage:"rectangle.stack") }
                 .help("Library and playlist").keyboardShortcut("l").disabled(model.isApplying)
+            Button { model.about = true } label: { Image(systemName: "info.circle") }
+                .help("About, updates and support").keyboardShortcut("i")
             StatusBadge(status: model.status)
 
             if model.isLive {
                 Button(model.isPaused ? "Resume" : "Pause", action: model.togglePause)
                     .buttonStyle(StudioButton())
+                    .keyboardShortcut("p")
                     .help(model.isPaused ? "Resume the desktop video" : "Pause the desktop video")
-                Button("Remove", action: model.removeWallpaper)
+                Button(action: model.removeWallpaper) { Image(systemName: "trash") }
                     .buttonStyle(StudioButton())
                     .help("Remove Drift's wallpaper and show your system wallpaper")
             }
 
             Spacer()
 
+            if model.hasDraft {
             if model.status == .unapplied {
                 Button("Revert", action: model.revertToApplied)
                     .help("Discard changes and return to what's on your desktop")
@@ -349,6 +405,9 @@ private struct FooterView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!model.canApply)
             .help("Set this video as your desktop wallpaper")
+            } else {
+                Text("BETA  02").font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.6).foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)

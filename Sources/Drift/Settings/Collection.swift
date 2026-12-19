@@ -3,13 +3,6 @@ import DriftCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Clip: Codable, Identifiable {
-  let url: URL
-  var settings: WallpaperSettings
-  var queued = false
-  var id: URL { url }
-}
-
 struct Recipe: Codable {
   let version: Int
   let settings: WallpaperSettings
@@ -51,7 +44,7 @@ enum Artwork {
 extension SettingsModel {
   func remember(_ url: URL, _ settings: WallpaperSettings, overwrite: Bool = true) {
     if let index = clips.firstIndex(where: { $0.url == url }) {
-      if overwrite { clips[index].settings = settings }
+      if overwrite && clips[index].settings != settings { clips[index].settings = settings }
     } else {
       clips.append(Clip(url: url, settings: settings))
     }
@@ -70,9 +63,6 @@ extension SettingsModel {
     guard seconds > 0, coordinator.wallpaper.canRotate, !isApplying, !isValidating,
       !session.hasUnappliedChanges, let current = coordinator.applied
     else { return }
-    elapsed += 1
-    guard elapsed >= seconds else { return }
-    elapsed = 0
     let list = clips.filter { $0.queued && FileManager.default.fileExists(atPath: $0.url.path) }
     guard !list.isEmpty else { return }
     let index = ((list.firstIndex(where: { $0.url == current.url }) ?? -1) + 1) % list.count
@@ -142,4 +132,42 @@ extension SettingsModel {
       return
     }
   }
+}
+
+extension SettingsModel {
+    var available: [Clip] { clips.filter { FileManager.default.fileExists(atPath: $0.url.path) } }
+    func heart(_ url: URL) {
+        guard let i = clips.firstIndex(where: { $0.url == url }) else { return }
+        clips[i].favorite = clips[i].favorite != true
+    }
+
+    func relink(_ clip: Clip) {
+        let panel = NSOpenPanel()
+        panel.title = "Locate " + clip.url.lastPathComponent
+        panel.allowedContentTypes = VideoValidator.supportedContentTypes
+        panel.prompt = "Relink"
+        if panel.runModal() == .OK, let url = panel.url { load(url, replacing: clip.url) }
+    }
+
+    func skip(_ delta: Int) {
+        let list = available
+        guard !list.isEmpty else { return }
+        let current = list.firstIndex { $0.url == session.appliedMedia } ?? (delta > 0 ? -1 : 0)
+        quickApply(list[(current + delta + list.count) % list.count])
+    }
+
+    func quickApply(_ clip: Clip) {
+        guard !isApplying, !isValidating else { return }
+        let before = session
+        isApplying = true
+        Task {
+            defer { isApplying = false }
+            do {
+                _ = try await VideoValidator.validate(clip.url)
+                try await coordinator.apply(url: clip.url, settings: clip.settings)
+                if !before.hasUnappliedChanges && before.draftMedia == session.draftMedia &&
+                    before.draftSettings == session.draftSettings { revertToApplied() }
+            } catch { report(error) }
+        }
+    }
 }

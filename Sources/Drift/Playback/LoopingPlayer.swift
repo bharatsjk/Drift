@@ -6,6 +6,7 @@ import DriftCore
 /// through the CPU per frame. Used by both the desktop wallpaper and the settings preview.
 @MainActor
 final class LoopingPlayer {
+    let limit = DisplayPolicy.current
     let player: AVQueuePlayer
     private var looper: AVPlayerLooper?
     private var gate: ReadinessGate?
@@ -45,7 +46,7 @@ final class LoopingPlayer {
         stop()
         self.url = url
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-        let template = try await Cinema.item(asset,studio)
+        let template = try await Cinema.item(asset,studio,limit: limit,speed: speed)
         let loop = studio.loop(try await asset.load(.duration).seconds)
         let range = CMTimeRange(start:CMTime(seconds:loop.from+loop.fade,preferredTimescale:60000),end:CMTime(seconds:loop.to,preferredTimescale:60000))
         try Task.checkCancellation()
@@ -80,6 +81,7 @@ final class LoopingPlayer {
     func pause() {
         isPlaying = false
         player.pause()
+        player.cancelPendingPrerolls()
     }
 
     /// Releases the decoder, items and looper. The player can be reloaded afterwards.

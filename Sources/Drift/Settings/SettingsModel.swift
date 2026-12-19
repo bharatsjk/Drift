@@ -21,19 +21,23 @@ final class SettingsModel {
     @ObservationIgnored let coordinator: AppCoordinator
     let loginItems: LoginItemController
 
+    let updates = UpdateCenter()
+    var about = false
     var accent = defaultTint
     var saving = false
-    @ObservationIgnored var elapsed = 0
+    @ObservationIgnored private var remaining: TimeInterval?
+    @ObservationIgnored private var deadline: TimeInterval?
+    @ObservationIgnored private var sharing = false
     var clips: [Clip] = UserDefaults.standard.data(forKey:"clips").flatMap { try? JSONDecoder().decode([Clip].self,from:$0) } ?? [] {
-        didSet { if let data = try? JSONEncoder().encode(clips) { UserDefaults.standard.set(data,forKey:"clips") } }
+        didSet { scheduleRotation(); if let data = try? JSONEncoder().encode(clips) { UserDefaults.standard.set(data,forKey:"clips") } }
     }
     @ObservationIgnored private var previewTask: Task<Void,Never>?
     @ObservationIgnored private var debounce: Task<Void,Never>?
     @ObservationIgnored private var rotationTimer: Timer?
-    var session = EditorSession()
+    var session = EditorSession() { didSet { scheduleRotation() } }
     private(set) var draftInfo: VideoInfo?
-    private(set) var isValidating = false
-    var isApplying = false
+    private(set) var isValidating = false { didSet { scheduleRotation() } }
+    var isApplying = false { didSet { scheduleRotation() } }
     private(set) var isPaused = false
     private(set) var previewPlayer: AVPlayer?
     private(set) var isPreviewLoading = false
@@ -48,8 +52,13 @@ final class SettingsModel {
     init(coordinator: AppCoordinator, loginItems: LoginItemController) {
         self.coordinator = coordinator
         self.loginItems = loginItems
-        rotationTimer = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rotationTick() }
+        coordinator.wallpaper.onPlaybackChange = { [weak self] in
+            self?.scheduleRotation()
+            self?.reconcilePreview()
+        }
+        coordinator.wallpaper.onPolicyChange = { [weak self] in
+            guard let self, self.previewVisibility == .visible, !self.sharing else { return }
+            self.reloadPreview()
         }
         coordinator.wallpaper.onPowerChange = { [weak self] in
             guard let self else { return }
@@ -70,7 +79,11 @@ final class SettingsModel {
         get { session.draftSettings.speed }
         set {
             session.draftSettings.speed = newValue
-            previewEngine?.speed = session.draftSettings.speed
+            debounce?.cancel()
+            debounce = Task {
+                try? await Task.sleep(for: .milliseconds(200))
+                if !Task.isCancelled { reloadPreview() }
+            }
         }
     }
 
@@ -131,7 +144,7 @@ final class SettingsModel {
     }
 
     /// Validates asynchronously; only a playable video replaces the current draft.
-    func load(_ url: URL) {
+    func load(_ url: URL, replacing old: URL? = nil) {
         let token = UUID()
         validationToken = token
         isValidating = true
@@ -140,6 +153,13 @@ final class SettingsModel {
                 let info = try await VideoValidator.validate(url)
                 guard token == validationToken else { return }
                 isValidating = false
+                if let old, let i = clips.firstIndex(where: { $0.url == old }) {
+                    guard !clips.contains(where: { $0.url == url && $0.url != old }) else {
+                        banner = Banner(style: .error, title: "Already in your library", message: "Choose a different file to relink.")
+                        return
+                    }
+                    clips[i].url = url
+                }
                 draftInfo = info
                 let changed = session.draftMedia.map { !EditorSession.sameFile($0, url) } ?? true
                 session.selectMedia(url)
@@ -211,12 +231,11 @@ final class SettingsModel {
         let old = previewVisibility
         previewVisibility = visibility
         switch visibility {
-        case .closed:
+        case .closed, .occluded:
+            debounce?.cancel()
             tearDownPreview()
-        case .occluded:
-            previewEngine?.pause()
         case .visible:
-            if old == .visible, previewEngine != nil { return }
+            if old == .visible, previewEngine != nil || sharing { return }
             loginItems.refresh()
             updateDisplayAspectRatio()
             if previewEngine == nil { reloadPreview() } else { previewEngine?.play() }
@@ -234,10 +253,60 @@ final class SettingsModel {
         }
     }
 
+    // Only layer properties (zoom, fit, dimming and particles) can differ
+    // while sharing the decoder. Never change playback on a borrowed player.
+    private func reconcilePreview() {
+        guard previewVisibility == .visible, let url = session.draftMedia else { return }
+        if let shared = coordinator.wallpaper.sharedPlayer(for: url, settings: draftSettings) {
+            guard previewPlayer !== shared else { return }
+            tearDownPreview()
+            sharing = true
+            previewPlayer = shared
+        } else if sharing {
+            reloadPreview()
+        }
+    }
+
+    func scheduleRotation(reset: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if reset {
+            rotationTimer?.invalidate()
+            rotationTimer = nil
+            deadline = nil
+            remaining = nil
+        }
+        let seconds = UserDefaults.standard.integer(forKey: "rotation")
+        guard seconds > 0, coordinator.wallpaper.canRotate, let current = coordinator.applied,
+              !isApplying, !isValidating, !session.hasUnappliedChanges,
+              clips.contains(where: { $0.queued && $0.url != current.url }) else {
+            if let deadline { remaining = max(0.1, deadline - now) }
+            rotationTimer?.invalidate()
+            rotationTimer = nil
+            deadline = nil
+            return
+        }
+        guard rotationTimer == nil else { return }
+        let interval = remaining ?? Double(seconds)
+        remaining = nil
+        deadline = now + interval
+        rotationTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rotationTimer = nil
+                self.deadline = nil
+                self.rotationTick()
+                self.scheduleRotation()
+            }
+        }
+        rotationTimer?.tolerance = min(1, interval * 0.05)
+    }
+
     func reloadPreview() {
         debounce?.cancel()
         tearDownPreview()
-        guard previewVisibility != .closed, let url = session.draftMedia else { return }
+        guard previewVisibility == .visible, let url = session.draftMedia else { return }
+        reconcilePreview()
+        guard !sharing else { return }
         let engine = LoopingPlayer()
         engine.speed = session.draftSettings.speed
         previewEngine = engine
@@ -266,7 +335,9 @@ final class SettingsModel {
     }
 
     private func tearDownPreview() {
+        sharing = false
         previewTask?.cancel()
+        previewTask = nil
         previewEngine?.stop()
         previewEngine = nil
         previewPlayer = nil
@@ -278,8 +349,11 @@ final class SettingsModel {
     private func syncFromCoordinator() {
         let previousDraft = session.draftMedia
         if let applied = coordinator.applied {
-            if applied.url != session.appliedMedia { elapsed = 0 }
             remember(applied.url,applied.settings)
+            if applied.url != session.appliedMedia {
+                if let i = clips.firstIndex(where: { $0.url == applied.url }) { clips[i].lastUsed = Date() }
+                scheduleRotation(reset: true)
+            }
         }
         if session.draftMedia == nil, coordinator.applied == nil, let saved = coordinator.savedSettings {
             session.draftSettings = saved
@@ -289,6 +363,7 @@ final class SettingsModel {
         if let issue = coordinator.issue {
             show(issue)
         }
+        reconcilePreview()
         if previousDraft != session.draftMedia {
             refreshDraftInfo()
             reloadPreview()

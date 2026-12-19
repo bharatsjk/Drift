@@ -50,8 +50,9 @@ public struct Studio: Codable, Equatable, Sendable {
     .exposure, .contrast, .saturation, .temperature, .grain, .bloom, .vignette, .motion,
   ]
   public var graded: Bool { Self.colors.contains { self[$0] != $0.initial } }
+  public var needsColorFilters: Bool { Self.colors.contains { $0 != .grain && self[$0] != $0.initial } }
   public var renderKey: [Double] {
-    (Self.colors + [
+    (Self.colors.filter { $0 != .grain } + [
       .start, .end, .blend, .visualizer, .clock, .clockX, .clockY, .clockSize, .darkClock, .depth,
       .hour12,
     ]).map { self[$0] }

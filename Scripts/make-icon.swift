@@ -1,15 +1,22 @@
-// Renders Drift's app icon into an .iconset folder (convert with `iconutil -c icns`).
+// Store one PNG per pixel size in a compact ICNS container.
 import AppKit
 
 guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: make-icon <output.iconset>\n".utf8))
+    FileHandle.standardError.write(Data("usage: make-icon <output.icns>\n".utf8))
     exit(2)
 }
-let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+let output = URL(fileURLWithPath: CommandLine.arguments[1])
 
-func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
-    NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+
+let aurora = output.lastPathComponent == "Aurora.icns"
+let polar: [UInt32: UInt32] = [
+    0x141A46: 0x07182C, 0x3B2F86: 0x144B67, 0xC0628E: 0x13A89E, 0xF4A672: 0xAFFFD4,
+    0xFFE2B0: 0x99FFE5, 0xFFB37A: 0x51D3D4, 0xFFE6BF: 0xE0FFF6, 0x6D5BD0: 0x25CDB8,
+    0x3E4FB8: 0x157A96, 0x23307F: 0x113D67, 0x121947: 0x07172E
+]
+func color(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+    let hex = aurora ? polar[value] ?? value : value
+    return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
             blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
 }
 
@@ -20,7 +27,7 @@ func wave(in rect: NSRect, baseline: CGFloat, amplitude: CGFloat, phase: CGFloat
     for i in 0...steps {
         let t = CGFloat(i) / CGFloat(steps)
         let x = rect.minX + t * rect.width
-        let y = baseline + amplitude * sin(t * .pi * 2.2 + phase)
+        let y = baseline + amplitude * sin(t * .pi * 2.2 + phase + (aurora ? 1.7 : 0))
         path.line(to: NSPoint(x: x, y: y))
     }
     path.line(to: NSPoint(x: rect.maxX, y: rect.minY))
@@ -57,7 +64,7 @@ func render(pixels: Int) -> Data {
     NSGradient(colors: [color(0x141A46), color(0x3B2F86), color(0xC0628E), color(0xF4A672)],
                atLocations: [0, 0.4, 0.75, 1], colorSpace: .sRGB)!.draw(in: tile, angle: 90)
     // Sun glow.
-    let sunCenter = NSPoint(x: tile.midX + tile.width * 0.14, y: tile.minY + tile.height * 0.56)
+    let sunCenter = NSPoint(x: tile.midX + tile.width * (aurora ? -0.15 : 0.14), y: tile.minY + tile.height * 0.56)
     let sunRadius = tile.width * 0.17
     NSGradient(colors: [color(0xFFE2B0, 0.9), color(0xFFB37A, 0)])!
         .draw(fromCenter: sunCenter, radius: 0, toCenter: sunCenter, radius: sunRadius * 2.4, options: [])
@@ -88,11 +95,14 @@ func render(pixels: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-let sizes: [(String, Int)] = [
-    ("16x16", 16), ("16x16@2x", 32), ("32x32", 32), ("32x32@2x", 64),
-    ("128x128", 128), ("128x128@2x", 256), ("256x256", 256), ("256x256@2x", 512),
-    ("512x512", 512), ("512x512@2x", 1024),
-]
-for (name, pixels) in sizes {
-    try render(pixels: pixels).write(to: output.appendingPathComponent("icon_\(name).png"))
+func chunk(_ name: String, _ bytes: Data) -> Data {
+    var length = UInt32(bytes.count + 8).bigEndian
+    return Data(name.utf8) + withUnsafeBytes(of: &length) { Data($0) } + bytes
 }
+var images = Data()
+for (kind, pixels) in [("icp4",16),("icp5",32),("icp6",64),("ic07",128),("ic08",256),("ic09",512),("ic10",1024)] {
+    images.append(chunk(kind, render(pixels: pixels)))
+}
+let icon = chunk("icns",images)
+guard let loaded = NSImage(data: icon), loaded.isValid else { exit(1) }
+try icon.write(to: output, options: .atomic)

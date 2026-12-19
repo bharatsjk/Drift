@@ -9,7 +9,7 @@ final class Scene: @unchecked Sendable {
   private var stamp: CIImage?
   private var minute = -1
   private let lock = NSLock()
-  private let context = CIContext(options: [.cacheIntermediates: false])
+  private lazy var context = CIContext(options: [.cacheIntermediates: false])
 
   func clock(_ image: CIImage, time: Double, settings s: Studio) -> CIImage {
     lock.lock()
@@ -91,14 +91,15 @@ final class Sparks {
     layer.emitterCells = [cell]
     layer.birthRate = 0
   }
-  func update(_ view: NSView, amount: Double) {
+  func update(_ view: NSView, amount: Double, economy: Bool) {
     timer?.invalidate()
-    layer.birthRate = Float(amount)
+    timer = nil
+    layer.birthRate = Float(amount * (economy ? 0.5 : 1))
     layer.isHidden = amount == 0
     guard amount > 0 else { return }
     layer.emitterPosition = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
     layer.emitterSize = view.bounds.size
-    timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) {
+    timer = Timer.scheduledTimer(withTimeInterval: economy ? 0.125 : 0.05, repeats: true) {
       [weak view, weak self] timer in
       MainActor.assumeIsolated {
         guard let self, let view else {
@@ -111,7 +112,7 @@ final class Sparks {
           self.layer.speed = 0
           return
         }
-        self.layer.speed = 1
+        if self.layer.speed != 1 { self.layer.speed = 1 }
         let p = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -122,5 +123,6 @@ final class Sparks {
         CATransaction.commit()
       }
     }
+    timer?.tolerance = 0.01
   }
 }

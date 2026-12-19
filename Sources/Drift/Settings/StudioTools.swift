@@ -22,6 +22,15 @@ struct StudioTools: View {
   @AppStorage("allDisplays") var all = false
   @AppStorage("saveBattery") var battery = false
   @AppStorage("ambient") var ambient = true
+  @AppStorage("alwaysEco") var alwaysEco = false
+  @AppStorage("adaptiveFPS") var adaptiveFPS = true
+  @AppStorage("adaptiveResolution") var adaptiveResolution = true
+  @AppStorage("lighterEffects") var lighterEffects = true
+  @AppStorage("pauseCovered") var pauseCovered = true
+  @AppStorage("releaseHidden") var releaseHidden = true
+  @AppStorage("fpsLimit") var fps = 60
+  @AppStorage("dockIcon") var icon = "AppIcon"
+  @State private var refresh = DisplayPolicy.refresh
   var s: Studio { model.draftSettings.studio }
 
   @ViewBuilder func dial(_ d: Dial, _ name: String) -> some View {
@@ -100,11 +109,54 @@ struct StudioTools: View {
       dial(.particles, "Spark density")
       Text("Move the pointer over the wallpaper to guide the sparks.").note()
     case .desktop:
+      Text("Performance").font(.headline)
+      ModePicker(model: model)
+      Text("Eco limits video to 24 FPS and 1080p. Balanced adapts to power. Performance keeps native quality up to 120 FPS.").note()
+      Divider()
       Toggle("Ambient colors", isOn: $ambient)
       Toggle("Mirror on all displays", isOn: $all).onChange(of: all) {
+        refresh = DisplayPolicy.refresh
         model.coordinator.wallpaper.syncDisplays()
       }
-      Toggle("Battery saver", isOn: $battery).onChange(of: battery) {
+      DisclosureGroup("Playback details") {
+      VStack(alignment: .leading, spacing: 14) {
+      Picker("FPS limit", selection: Binding(get: { fps == 120 && refresh < 120 ? 60 : fps },
+                                              set: { alwaysEco = false; fps = $0; model.coordinator.wallpaper.checkPower() })) {
+        ForEach(refresh >= 120 ? [24, 30, 60, 120] : [24, 30, 60], id: \.self) { rate in
+          Text("\(rate) FPS").tag(rate)
+        }
+      }.onChange(of: fps) { model.coordinator.wallpaper.checkPower() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+          refresh = DisplayPolicy.refresh
+        }
+      Text("Mirroring uses the slowest display. 120 FPS requires a 120 Hz or faster display.").note()
+      Toggle("Adaptive FPS", isOn: $adaptiveFPS).onChange(of: adaptiveFPS) {
+        model.coordinator.wallpaper.checkPower()
+      }
+      Text(adaptiveFPS ? "Limits playback to 24 FPS on battery or in Low Power Mode." : "Uses your FPS limit on all power sources.").note()
+      Toggle("Adaptive resolution", isOn: $adaptiveResolution).onChange(of: adaptiveResolution) {
+        model.coordinator.wallpaper.checkPower()
+      }
+      Text(alwaysEco ? "Eco limits the long edge to 1920 pixels on all power sources." : "On battery, limit rendered video to 1920 pixels on the long edge.").note()
+      Toggle(alwaysEco ? "Lighter effects" : "Lighter effects on battery", isOn: $lighterEffects).onChange(of: lighterEffects) {
+        NotificationCenter.default.post(name: DisplayPolicy.changed, object: nil)
+      }
+      Toggle("Pause when covered", isOn: $pauseCovered).onChange(of: pauseCovered) {
+        model.coordinator.wallpaper.checkPower()
+      }
+      if pauseCovered {
+        Toggle("Release hidden video", isOn: $releaseHidden).onChange(of: releaseHidden) {
+          model.coordinator.wallpaper.checkPower()
+        }
+        Text("After 30 seconds fully covered, unload the video. It restarts when visible.").note()
+      }
+      }.padding(.top, 10)
+      }
+      Picker("Dock icon", selection: $icon) {
+        Text("Dusk").tag("AppIcon")
+        Text("Aurora").tag("Aurora")
+      }.onChange(of: icon) { DisplayPolicy.setIcon(icon) }
+      Toggle("Pause on battery", isOn: $battery).onChange(of: battery) {
         model.coordinator.wallpaper.checkPower()
       }
       Text("Pauses the desktop on battery or in Low Power Mode. The editor stays available.").note()
@@ -154,6 +206,14 @@ struct CollectionView: View {
   @Bindable var model: SettingsModel
   @Environment(\.dismiss) var dismiss
   @AppStorage("rotation") var rotation = 0
+  @State private var filter = "All"
+  var visible: [Clip] {
+    switch filter {
+    case "Favorites": return model.clips.filter { $0.favorite == true }
+    case "Recent": return model.clips.filter { $0.lastUsed != nil }.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }
+    default: return model.clips
+    }
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
@@ -174,14 +234,19 @@ struct CollectionView: View {
           Text("5 minutes").tag(300)
           Text("30 minutes").tag(1800)
           Text("1 hour").tag(3600)
-        }.fixedSize().onChange(of: rotation) { model.elapsed = 0 }
+        }.fixedSize().onChange(of: rotation) { model.scheduleRotation(reset: true) }
       }
       Text(
-        "Check videos to rotate in library order. Apply a wallpaper to start. Editing or pausing suspends rotation. Removing a reference keeps the file on disk."
+        "Check clips to rotate in library order. Editing or pausing stops rotation. Removing a clip keeps its file on disk."
       ).note()
+      Picker("Show", selection: $filter) {
+        ForEach(["All", "Recent", "Favorites"], id: \.self) { Text($0).tag($0) }
+      }.labelsHidden().pickerStyle(.segmented)
       ScrollView {
+        if visible.isEmpty { Text(filter == "Favorites" ? "Tap a heart to save a favorite." : "No wallpapers here yet.").foregroundStyle(.secondary).padding(32) }
         LazyVStack(spacing: 12) {
-          ForEach(model.clips) { clip in
+          ForEach(visible) { clip in
+            let missing = !FileManager.default.fileExists(atPath: clip.url.path)
             HStack {
               Button {
                 if let i = model.clips.firstIndex(where: { $0.id == clip.id }) {
@@ -194,14 +259,20 @@ struct CollectionView: View {
                 clip.queued ? "Remove from playlist" : "Add to playlist")
               Button {
                 dismiss()
-                model.load(clip.url)
+                if missing { model.relink(clip) } else { model.load(clip.url) }
               } label: {
                 HStack {
                   ClipPoster(url: clip.url)
-                  Text(clip.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                  VStack(alignment: .leading, spacing: 5) {
+                    Text(clip.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    if missing { Text("Locate missing video…").foregroundStyle(.orange).font(.caption) }
+                  }
                   Spacer()
                 }.contentShape(Rectangle())
               }.buttonStyle(.plain).help(clip.url.path)
+              Button { model.heart(clip.url) } label: {
+                Image(systemName: clip.favorite == true ? "heart.fill" : "heart").foregroundStyle(model.accent)
+              }.buttonStyle(.plain).help("Toggle favorite")
               Button {
                 model.clips.removeAll { $0.id == clip.id }
               } label: {

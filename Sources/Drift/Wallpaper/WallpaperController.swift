@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import DriftCore
 import IOKit.ps
 
@@ -8,7 +9,25 @@ import IOKit.ps
 @MainActor
 final class WallpaperController {
     private var mirrors = [WallpaperWindow]()
-    private var powerTimer: Timer?
+    private var powerSource: CFRunLoopSource?
+    var onPlaybackChange: (() -> Void)?
+    private var running = false
+    private var limit = DisplayPolicy.current
+    private var hiddenTask: Task<Void, Never>?
+    private var unloaded = false
+    private var policyTask: Task<Void, Never>?
+    var onPolicyChange: (() -> Void)?
+
+    func sharedPlayer(for url: URL, settings draft: WallpaperSettings) -> AVPlayer? {
+        guard self.url == url, let engine, engine.isPlaying,
+              PlaybackBudget.canShare(draft, settings) else { return nil }
+        return engine.player
+    }
+
+    deinit {
+        if let powerSource { CFRunLoopSourceInvalidate(powerSource) }
+        for (center, token) in observers { center.removeObserver(token) }
+    }
     private(set) var saving = false {
         didSet { if saving != oldValue { onPowerChange?() } }
     }
@@ -18,7 +37,7 @@ final class WallpaperController {
     private let surface = VideoSurfaceView()
     private var engine: LoopingPlayer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
-    private var occlusionObserver: NSObjectProtocol?
+
 
     private(set) var url: URL?
     private(set) var settings = WallpaperSettings.default
@@ -50,7 +69,7 @@ final class WallpaperController {
     func show(url: URL, settings: WallpaperSettings) async throws {
         let id = UUID()
         revision = id
-        if self.settings.studio.renderKey == settings.studio.renderKey, let engine, engine.isHealthy, let current = self.url, EditorSession.sameFile(current, url) {
+        if self.settings.studio.renderKey == settings.studio.renderKey, let engine, engine.limit == DisplayPolicy.current, engine.speed == settings.speed, engine.isHealthy, let current = self.url, EditorSession.sameFile(current, url) {
             update(settings: settings)
             return
         }
@@ -61,6 +80,9 @@ final class WallpaperController {
         guard id == revision else { candidate.stop(); throw CancellationError() }
 
         let previous = engine
+        unloaded = false
+        hiddenTask?.cancel()
+        hiddenTask = nil
         engine = candidate
         self.url = url
         candidate.onFailure = { [weak self, weak candidate] error in
@@ -75,6 +97,7 @@ final class WallpaperController {
         checkPower()
         updatePlayback()
         previous?.stop()
+        onPlaybackChange?()
     }
 
     func update(settings: WallpaperSettings) {
@@ -88,19 +111,20 @@ final class WallpaperController {
     func remove() {
         revision = UUID()
         clearMirrors()
+        hiddenTask?.cancel()
+        hiddenTask = nil
+        unloaded = false
         engine?.stop()
         engine = nil
         url = nil
         surface.player = nil
-        if let occlusionObserver {
-            NotificationCenter.default.removeObserver(occlusionObserver)
-            self.occlusionObserver = nil
-        }
         window?.orderOut(nil)
         window?.contentView = nil
         window?.close()
         window = nil
         isOccluded = false
+        running = false
+        onPlaybackChange?()
     }
 
     // MARK: Window
@@ -117,11 +141,6 @@ final class WallpaperController {
             surface.frame = NSRect(origin: .zero, size: screen.frame.size)
             surface.autoresizingMask = [.width, .height]
             window.contentView = surface
-            occlusionObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.occlusionChanged() }
-            }
             self.window = window
         }
         window?.setFrame(screen.frame, display: true)
@@ -151,15 +170,46 @@ final class WallpaperController {
                 w.showOnDesktop()
             }
         }
+        checkPower()
         occlusionChanged()
     }
 
     func checkPower() {
-        let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
-        let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
-        saving = UserDefaults.standard.bool(forKey:"saveBattery") &&
-            (source == "Battery Power" || ProcessInfo.processInfo.isLowPowerModeEnabled)
+        let next = DisplayPolicy.current
+        let changed = next != limit
+        limit = next
+        saving = UserDefaults.standard.bool(forKey: "saveBattery") && DisplayPolicy.battery
         updatePlayback()
+        NotificationCenter.default.post(name: DisplayPolicy.changed, object: nil)
+        if changed {
+            onPolicyChange?()
+        }
+        refreshLimitIfNeeded()
+    }
+
+    private func refreshLimitIfNeeded() {
+        guard let engine, unloaded || engine.limit != limit, let url, shouldPlay, policyTask == nil else { return }
+        let token = revision
+        policyTask = Task { [weak self] in
+            guard let self else { return }
+            let requested = self.limit
+            defer {
+                self.policyTask = nil
+                if requested != self.limit { self.refreshLimitIfNeeded() }
+            }
+            guard token == self.revision, self.shouldPlay else { return }
+            do {
+                try await self.show(url: url, settings: self.settings)
+            } catch {
+                if self.unloaded, self.engine === engine {
+                    self.remove()
+                    self.onFailure?(.playbackFailed(fileName: url.lastPathComponent, reason: error.localizedDescription))
+                    return
+                }
+                // Keep the last playable wallpaper if reconfiguration fails.
+                NSLog("Drift display change failed: %@", error.localizedDescription)
+            }
+        }
     }
 
     var canRotate: Bool { shouldPlay && engine != nil }
@@ -186,21 +236,45 @@ final class WallpaperController {
     // MARK: Playback state
 
     private var shouldPlay: Bool {
-        !saving && !isUserPaused && !systemAsleep && !screensAsleep && !sessionInactive && !isOccluded
+        !saving && !isUserPaused && !systemAsleep && !screensAsleep && !sessionInactive && !(isOccluded && DisplayPolicy.enabled("pauseCovered"))
+    }
+
+    private func scheduleUnload() {
+        guard isOccluded, !isUserPaused, !saving, !unloaded, DisplayPolicy.enabled("pauseCovered"),
+              DisplayPolicy.enabled("releaseHidden") else {
+            hiddenTask?.cancel()
+            hiddenTask = nil
+            return
+        }
+        guard hiddenTask == nil else { return }
+        hiddenTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self else { return }
+            self.hiddenTask = nil
+            guard self.isOccluded, let engine = self.engine, !engine.isPlaying else { return }
+            self.unloaded = true
+            engine.stop()
+        }
     }
 
     private func updatePlayback() {
         guard let engine else { return }
+        scheduleUnload()
         if shouldPlay {
             if !engine.isPlaying { engine.play() }
+            refreshLimitIfNeeded()
         } else if engine.isPlaying {
             engine.pause()
+        }
+        if running != engine.isPlaying {
+            running = engine.isPlaying
+            onPlaybackChange?()
         }
     }
 
     /// After wake the decoder can be invalidated; reload the same file if so.
     private func recoverAfterWake() {
-        guard let engine, let url, !engine.isHealthy else {
+        guard !unloaded, let engine, let url, !engine.isHealthy else {
             updatePlayback()
             return
         }
@@ -237,14 +311,20 @@ final class WallpaperController {
 
         on(app, NSApplication.didChangeScreenParametersNotification) { $0.screenParametersChanged(); $0.syncDisplays() }
         on(app, NSWindow.didChangeOcclusionStateNotification) { $0.occlusionChanged() }
-        powerTimer = Timer.scheduledTimer(withTimeInterval:15,repeats:true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkPower() }
-        }
-        on(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.screenParametersChanged() }
+        // IOKit calls back on the main run loop when AC/battery status changes.
+        on(app, Notification.Name("DriftPowerSourceChanged")) { $0.checkPower() }
+        on(app, .NSProcessInfoPowerStateDidChange) { $0.checkPower() }
+        powerSource = IOPSNotificationCreateRunLoopSource({ _ in
+            NotificationCenter.default.post(name: Notification.Name("DriftPowerSourceChanged"), object: nil)
+        }, nil)?.takeRetainedValue()
+        if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
+
+        on(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.screenParametersChanged(); $0.occlusionChanged() }
 
         on(workspace, NSWorkspace.willSleepNotification) { $0.systemAsleep = true; $0.updatePlayback() }
         on(workspace, NSWorkspace.didWakeNotification) {
             $0.systemAsleep = false
+            $0.checkPower()
             $0.screenParametersChanged()
             $0.recoverAfterWake()
         }

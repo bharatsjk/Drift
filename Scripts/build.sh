@@ -13,24 +13,25 @@ BUILD_DIR="$ROOT/build"
 APP="$BUILD_DIR/Drift.app"
 
 echo "==> Compiling (release, arm64)"
-swift build -c release --arch arm64 --product Drift
+swift build -c release --arch arm64 --product Drift -Xlinker -dead_strip
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 
 echo "==> Rendering app icon"
 mkdir -p "$BUILD_DIR"
 ICNS="$BUILD_DIR/AppIcon.icns"
-if [[ ! -f "$ICNS" || "Scripts/make-icon.swift" -nt "$ICNS" ]]; then
+if [[ ! -f "$BUILD_DIR/Aurora.icns" || ! -f "$ICNS" || "Scripts/make-icon.swift" -nt "$ICNS" ]]; then
     swiftc -O Scripts/make-icon.swift -o "$BUILD_DIR/make-icon"
-    rm -rf "$BUILD_DIR/AppIcon.iconset"
-    "$BUILD_DIR/make-icon" "$BUILD_DIR/AppIcon.iconset"
-    iconutil -c icns "$BUILD_DIR/AppIcon.iconset" -o "$ICNS"
+    "$BUILD_DIR/make-icon" "$ICNS"
+    "$BUILD_DIR/make-icon" "$BUILD_DIR/Aurora.icns"
 fi
 
 echo "==> Assembling bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Drift" "$APP/Contents/MacOS/Drift"
+strip -S -x "$APP/Contents/MacOS/Drift"
 cp Support/Info.plist "$APP/Contents/Info.plist"
+cp "$BUILD_DIR/Aurora.icns" "$APP/Contents/Resources/Aurora.icns"
 cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null

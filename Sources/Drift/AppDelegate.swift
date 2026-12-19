@@ -10,13 +10,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenuController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DisplayPolicy.setIcon(UserDefaults.standard.string(forKey: "dockIcon") ?? "AppIcon")
         coordinator = AppCoordinator(store: ConfigurationStore(), wallpaper: WallpaperController())
         let loginItems = LoginItemController(service: SystemLoginItemService(),
                                              isInApplicationsFolder: SystemLoginItemService.isInApplicationsFolder)
         settingsModel = SettingsModel(coordinator: coordinator, loginItems: loginItems)
         settingsWindow = SettingsWindowController(model: settingsModel)
-        statusMenu = StatusMenuController(coordinator: coordinator) { [weak self] in self?.showSettings() }
+        statusMenu = StatusMenuController(model: settingsModel) { [weak self] in self?.showSettings() }
         installMainMenu()
+        settingsModel.updates.start()
 
         // A failed playback (file deleted, drive ejected) brings the settings forward with the error.
         var hadIssue = false

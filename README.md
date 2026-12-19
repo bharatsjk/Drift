@@ -2,11 +2,17 @@
 
 A local live-wallpaper utility for macOS 14+ on Apple Silicon. Drift plays an MP4/MOV, muted and looping, on the main display. The video sits above the system wallpaper and below the Finder desktop icons. Drift never changes the system wallpaper: Remove or Quit simply reveals it again.
 
-It uses Apple frameworks only (SwiftUI, AppKit, AVFoundation, ServiceManagement). It makes no network calls and has no accounts, analytics or external dependencies.
+It uses Apple frameworks only (SwiftUI, AppKit, AVFoundation, ServiceManagement). Videos stay local. Drift checks the public GitHub releases API daily unless disabled in About (⌘I). It has no accounts, analytics or external dependencies. Diagnostics are saved locally and shared only if you choose to attach them to an issue.
 
-## Studio beta
+## Public Beta 2
 
-Open **Library** (⌘L) to select saved clips or queue a playlist. The library stores local file references. Keep the original videos available.
+Drop a video onto Drift or press ⌘O to choose one. Press Return to apply, ⌘P to pause or resume, and ⌘F to favorite a draft. Click the waves in the menu bar for quick controls. Menu bar actions affect the live wallpaper and preserve pending editor changes.
+
+Choose Eco (24 FPS and up to 1920 pixels on the long edge), Balanced (60 FPS with battery adaptations) or Performance (native resolution and up to 120 FPS on supported displays). Desktop → Playback details exposes individual overrides. Pause on battery overrides playback presets.
+
+Publish the GitHub release with tag `v1.0.0-beta.2` and attach `Drift-v1.0.0-beta.2-macOS-arm64.zip`. Future version tags should follow the same pattern or use a stable tag like `v1.0.0`. Update links open in your browser. Drift never installs updates automatically.
+
+Open **Library** (⌘L) to select saved clips or queue a playlist. The library stores local file references. Recent shows applied clips. Select a missing entry to relink it, review the preview and apply to save the new path.
 
 - **Playback** adjusts framing, speed, brightness, trim points and loop crossfade.
 - **Color** offers grading controls and presets.
@@ -21,7 +27,7 @@ See [FUTURE_ADDONS.txt](FUTURE_ADDONS.txt) for planned work. BUILD.md is the ori
 
 ```bash
 Scripts/build.sh          # → build/Drift.app (release, arm64, ad-hoc signed, bundle ID local.drift.Drift)
-swift test                # 51 tests (settings, persistence, validation, login-item logic)
+swift test                # 59 tests (settings, persistence, validation, login-item logic)
 open build/Drift.app      # manual launches open the editor
 ```
 
