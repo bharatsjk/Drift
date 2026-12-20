@@ -15,10 +15,10 @@ final class BetaTests: XCTestCase {
         XCTAssertTrue(result.favorite == true && result.queued)
     }
     func testStableOutranksBetaAndDraftIsIgnored() throws {
-        let data = Data(#"[{"tag_name":"v1.0.0-beta.10","draft":false,"assets":[]},{"tag_name":"v1.0.0","draft":false,"assets":[{"name":"Drift-v1.0.0-macOS-arm64.zip"}]},{"tag_name":"v2.0.0","draft":true,"assets":[]}]"#.utf8)
+        let data = Data(#"[{"tag_name":"v1.0.1-beta.10","draft":false,"assets":[]},{"tag_name":"v1.0.1","draft":false,"assets":[{"name":"Drift-v1.0.1-macOS-arm64.zip"}]},{"tag_name":"v2.0.0","draft":true,"assets":[]}]"#.utf8)
         let update = try XCTUnwrap(Release.newest(data))
-        XCTAssertEqual(update.tag_name, "v1.0.0")
-        XCTAssertEqual(update.destination.absoluteString,"https://github.com/bharatsjk/Drift/releases/download/v1.0.0/Drift-v1.0.0-macOS-arm64.zip")
+        XCTAssertEqual(update.tag_name, "v1.0.1")
+        XCTAssertEqual(update.destination.absoluteString,"https://github.com/bharatsjk/Drift/releases/download/v1.0.1/Drift-v1.0.1-macOS-arm64.zip")
         XCTAssertNil(Release.rank("v1.2.3/other"))
     }
     func testNoDowngrade() throws {

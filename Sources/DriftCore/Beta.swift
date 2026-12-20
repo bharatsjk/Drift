@@ -1,6 +1,7 @@
 import Foundation
 
-public struct Clip: Codable, Identifiable {
+public struct Clip: Codable, Identifiable, Sendable {
+    public var folders: Set<UUID>?
     public var url: URL
     public var settings: WallpaperSettings
     public var queued = false
@@ -25,7 +26,7 @@ public enum Mode: String, CaseIterable {
 }
 
 public struct Release: Decodable {
-    public static let current = "v1.0.0-beta.2"
+    public static let current = "v1.0.0"
     public let tag_name: String
     public let draft: Bool
     public struct Asset: Decodable { public let name: String }

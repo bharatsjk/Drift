@@ -4,7 +4,6 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var model: SettingsModel
     @AppStorage("ambient") var ambient = true
-    @State private var library = false
     @State private var replaying = false
     @AppStorage("finishedWelcome") var finished = false
     var gold: Color { ambient && model.hasDraft ? model.accent : defaultTint }
@@ -52,7 +51,7 @@ struct SettingsView: View {
                         .buttonStyle(StudioButton())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             } else {
-                FooterView(library:$library, model:model)
+                FooterView(library:$model.libraryVisible, model:model)
             }
         }
         .onChange(of: model.isLive, initial: true) { if model.isLive { finished = true } }
@@ -64,7 +63,7 @@ struct SettingsView: View {
                 replaying = false
             }
         }
-        .sheet(isPresented:$library) {
+        .sheet(isPresented:$model.libraryVisible) {
             CollectionView(model:model)
 
         }
@@ -406,7 +405,7 @@ private struct FooterView: View {
             .disabled(!model.canApply)
             .help("Set this video as your desktop wallpaper")
             } else {
-                Text("BETA  02").font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.6).foregroundStyle(.secondary)
+                Text("DRIFT  1.0").font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.6).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 20)

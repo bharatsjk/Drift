@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         DebugSnapshot.scheduleIfRequested(window: { [weak self] in self?.settingsWindow.window })
         if let path = ProcessInfo.processInfo.environment["DRIFT_DEBUG_OPEN"] {
-            pendingOpenURL = URL(fileURLWithPath: path)
+            pendingOpenURLs = [URL(fileURLWithPath: path)]
         }
         if ProcessInfo.processInfo.environment["DRIFT_DEBUG_REPORT"] != nil {
             Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             let restored = await coordinator.restore()
             // Only a successful automatic login restore should stay in the menu bar.
-            if (!atLogin || !restored) && pendingOpenURL == nil && !settingsWindow.isVisible {
+            if (!atLogin || !restored) && pendingOpenURLs == nil && !settingsWindow.isVisible {
                 showSettings()
             }
             openPendingURL()
@@ -73,19 +73,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// "Open With" / drag onto the app: loads the video into the editor for preview.
     /// It is never applied to the desktop until the user clicks Apply.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        pendingOpenURL = url
+        guard !urls.isEmpty else { return }
+        pendingOpenURLs = urls
         guard settingsModel != nil else { return }
         openPendingURL()
     }
 
-    private var pendingOpenURL: URL?
+    private var pendingOpenURLs: [URL]?
 
     private func openPendingURL() {
-        guard let url = pendingOpenURL else { return }
-        pendingOpenURL = nil
+        guard let url = pendingOpenURLs else { return }
+        pendingOpenURLs = nil
         showSettings()
-        settingsModel.load(url)
+        settingsModel.handleDrop(url)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

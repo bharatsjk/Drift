@@ -4,13 +4,23 @@ A local live-wallpaper utility for macOS 14+ on Apple Silicon. Drift plays an MP
 
 It uses Apple frameworks only (SwiftUI, AppKit, AVFoundation, ServiceManagement). Videos stay local. Drift checks the public GitHub releases API daily unless disabled in About (⌘I). It has no accounts, analytics or external dependencies. Diagnostics are saved locally and shared only if you choose to attach them to an issue.
 
-## Public Beta 2
+## Drift 1.0 — Collections
+
+Press ⌘L to open Library. Create a folder, pick an accent and drop in one or more MP4 or MOV files. Drag a library clip onto another folder to reuse it without duplicating storage. Use the ••• menu to choose a cover, save edits or remove membership. Deleting a folder keeps the videos in All videos. Play folder replaces the queue and defaults to five minutes if rotation was off.
+
+- **Share pack** saves a .driftpack with all folder members, their saved edits, available thumbnails, cover selection and optional creator information. The pack includes original filenames, complete video files, embedded metadata, audio and footage outside trim points. Share only media you may redistribute.
+- **Share wallpaper** saves one .driftwall. **Share settings only** saves a .driftrecipe without media. Save edits in the clip menu before exporting unapplied changes.
+- Save the file, then choose Email file or Share. For large packs, upload it yourself and paste an HTTPS sharing link to compose a link email. Drift does not host your media.
+- Double-click a pack in Finder or choose Import. Review it before accepting. Import creates copies under ~/Library/Application Support/Drift/Imports. Forgetting a clip removes its reference only. Use Show in Finder before forgetting if you want to manage disk space.
+- Packs support up to 500 clips and a 16 MiB header. Import a single pack at a time. Both sender and recipient need Drift 1.0 or newer.
+
+## Studio
 
 Drop a video onto Drift or press ⌘O to choose one. Press Return to apply, ⌘P to pause or resume, and ⌘F to favorite a draft. Click the waves in the menu bar for quick controls. Menu bar actions affect the live wallpaper and preserve pending editor changes.
 
 Choose Eco (24 FPS and up to 1920 pixels on the long edge), Balanced (60 FPS with battery adaptations) or Performance (native resolution and up to 120 FPS on supported displays). Desktop → Playback details exposes individual overrides. Pause on battery overrides playback presets.
 
-Publish the GitHub release with tag `v1.0.0-beta.2` and attach `Drift-v1.0.0-beta.2-macOS-arm64.zip`. Future version tags should follow the same pattern or use a stable tag like `v1.0.0`. Update links open in your browser. Drift never installs updates automatically.
+Publish the GitHub release with tag `v1.0.0` and attach `Drift-v1.0.0-macOS-arm64.zip`. Future version tags should follow the same pattern or use a stable tag like `v1.0.0`. Update links open in your browser. Drift never installs updates automatically.
 
 Open **Library** (⌘L) to select saved clips or queue a playlist. The library stores local file references. Recent shows applied clips. Select a missing entry to relink it, review the preview and apply to save the new path.
 
@@ -27,7 +37,7 @@ See [FUTURE_ADDONS.txt](FUTURE_ADDONS.txt) for planned work. BUILD.md is the ori
 
 ```bash
 Scripts/build.sh          # → build/Drift.app (release, arm64, ad-hoc signed, bundle ID local.drift.Drift)
-swift test                # 59 tests (settings, persistence, validation, login-item logic)
+swift test                # 64 tests (settings, persistence, validation, login-item logic)
 open build/Drift.app      # manual launches open the editor
 ```
 

@@ -46,7 +46,7 @@ import DriftCore
         let limit = DisplayPolicy.current
         let text = """
         Drift \(Release.current)
-        Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "2")
+        Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "3")
         \(ProcessInfo.processInfo.operatingSystemVersionString)
         Displays: \(NSScreen.screens.count)
         Shared refresh limit: \(DisplayPolicy.refresh) Hz
@@ -71,7 +71,7 @@ struct AboutDrift: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 68, height: 68)
                 VStack(alignment: .leading) {
                     Text("Drift").font(.system(size: 32, design: .serif)).italic()
-                    Text("1.0  ·  Public Beta 2  ·  Build 2").foregroundStyle(.secondary)
+                    Text("1.0  ·  Collections  ·  Build 3").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -97,7 +97,7 @@ struct AboutDrift: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Button("Export diagnostics…") { updates.exportDiagnostics() }
             HStack(spacing: 20) {
-                Link("Report a bug ↗", destination: URL(string:"https://github.com/bharatsjk/Drift/issues/new?title=Bug%3A%20&body=Drift%20Beta%202%0ASteps%20to%20reproduce%3A%0AExpected%3A%0AActual%3A")!)
+                Link("Report a bug ↗", destination: URL(string:"https://github.com/bharatsjk/Drift/issues/new?title=Bug%3A%20&body=Drift%201.0%0ASteps%20to%20reproduce%3A%0AExpected%3A%0AActual%3A")!)
                 Link("Request a feature ↗", destination: URL(string:"https://github.com/bharatsjk/Drift/issues/new?title=Feature%3A%20")!)
                 Link("Source ↗", destination: URL(string:"https://github.com/bharatsjk/Drift")!)
             }

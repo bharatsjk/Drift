@@ -23,6 +23,14 @@ final class SettingsModel {
 
     let updates = UpdateCenter()
     var about = false
+    var libraryVisible = false
+    var selectedAlbum: UUID?
+    var transfer: Transfer?
+    var libraryMessage = ""
+    var transferring = false
+    var albums: [Album] = UserDefaults.standard.data(forKey: "albums.v1").flatMap { try? JSONDecoder().decode([Album].self, from: $0) } ?? [] {
+        didSet { if let data = try? JSONEncoder().encode(albums) { UserDefaults.standard.set(data, forKey: "albums.v1") } }
+    }
     var accent = defaultTint
     var saving = false
     @ObservationIgnored private var remaining: TimeInterval?
@@ -139,7 +147,14 @@ final class SettingsModel {
     @discardableResult
     func handleDrop(_ urls: [URL]) -> Bool {
         guard let url = urls.first else { return false }
-        load(url)
+        if urls.count > 1 {
+            libraryVisible = true
+            addFiles(urls, to: nil)
+        } else if ["driftpack", "driftwall", "driftrecipe"].contains(url.pathExtension.lowercased()) {
+            about = false
+            libraryVisible = true
+            addFiles([url], to: nil)
+        } else { load(url) }
         return true
     }
 
@@ -158,6 +173,7 @@ final class SettingsModel {
                         banner = Banner(style: .error, title: "Already in your library", message: "Choose a different file to relink.")
                         return
                     }
+                    for j in albums.indices where albums[j].cover == old { albums[j].cover = url }
                     clips[i].url = url
                 }
                 draftInfo = info
@@ -349,7 +365,9 @@ final class SettingsModel {
     private func syncFromCoordinator() {
         let previousDraft = session.draftMedia
         if let applied = coordinator.applied {
-            remember(applied.url,applied.settings)
+            if applied.url != session.appliedMedia || applied.settings != session.appliedSettings {
+                remember(applied.url,applied.settings)
+            }
             if applied.url != session.appliedMedia {
                 if let i = clips.firstIndex(where: { $0.url == applied.url }) { clips[i].lastUsed = Date() }
                 scheduleRotation(reset: true)
